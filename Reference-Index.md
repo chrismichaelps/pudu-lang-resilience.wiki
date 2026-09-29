@@ -53,11 +53,11 @@ Full function signatures carry `///` documentation for the language server; hove
 | `CircuitBreaker.strategy`, `CircuitBreaker.stateProvider`, `CircuitBreaker.state` | [Circuit Breaking](Circuit-Breaking) |
 | `CircuitBreaker.manualControl`, `CircuitBreaker.isolate`, `CircuitBreaker.close`, `CircuitBreaker.isIsolated`, `CircuitBreaker.lastHandled`, `CircuitBreaker.breakDurationGenerator` | [Circuit Breaking](Circuit-Breaking) |
 | `Timeout.strategy`, `Timeout.after`, `Timeout.generator`, `Fallback.strategy`, `Fallback.withValue`, `Fallback.onFallback` | [Timeout And Fallback](Timeout-And-Fallback) |
-| `RateLimiter.strategy`, `RateLimiter.using`, `RateLimiter.concurrency`, `RateLimiter.partitioned`, `Limiter.acquire`, `Limiter.attempt`, `Limiter.isGranted`, `Limiter.release`, `Limiter.chain`, `Limiter.replenish`, `Limiter.statistics` | [Rate Limiting](Rate-Limiting) |
+| `RateLimiter.strategy`, `RateLimiter.using`, `RateLimiter.concurrency`, `RateLimiter.partitioned`, `Limiter.acquire`, `Limiter.attempt`, `Limiter.isGranted`, `Limiter.release`, `Limiter.chain`, `Limiter.replenish`, `Limiter.statistics`, `Limiter.refused`, `Limiter.granted` | [Rate Limiting](Rate-Limiting) |
 | `Hedging.strategy`, `Hedging.WAIT_FOR_OUTCOME`, `Hedging.actionGenerator`, `Hedging.delayGenerator`, `Hedging.onHedging` | [Hedging](Hedging) |
-| `Chaos.atRate`, `Chaos.always`, `Chaos.Fault.injecting`, `Chaos.Outcome.injecting`, `Chaos.Latency.injecting`, `Chaos.Behavior.injecting`, `Chaos.Weighted.choose`, `Clock.sleeps` | [Chaos Testing](Chaos-Testing) |
+| `Chaos.atRate`, `Chaos.always`, `Chaos.shouldInject`, `Chaos.Fault.injecting`, `Chaos.Outcome.injecting`, `Chaos.Latency.injecting`, `Chaos.Behavior.injecting`, `Chaos.Weighted.choose`, `Clock.sleeps` | [Chaos Testing](Chaos-Testing) |
 | `Registry.create`, `Registry.tryAddBuilder`, `Registry.get`, `Registry.reload`, `Registry.keys`, `Registry.explain` | [Registry And Telemetry](Registry-And-Telemetry) |
-| `Registry.createWith`, `Registry.getOrAdd`, `Registry.tryGet`, `Meter.create`, `Meter.listener`, `Meter.count`, `Meter.series`, `Meter.durations`, `Log.listener`, `Randomizer.fixed`, `Randomizer.chance` | [Registry And Telemetry](Registry-And-Telemetry) |
+| `Registry.createWith`, `Registry.getOrAdd`, `Registry.tryGet`, `Meter.create`, `Meter.enriched`, `Meter.listener`, `Meter.count`, `Meter.series`, `Meter.durations`, `Log.listener`, `Log.format`, `Randomizer.fixed`, `Randomizer.fraction`, `Randomizer.unit`, `Randomizer.chance`, `Telemetry.severityName`, `Telemetry.rank`, `Telemetry.sourceName` | [Registry And Telemetry](Registry-And-Telemetry) |
 
 ## Core types
 
@@ -87,6 +87,7 @@ Full function signatures carry `///` documentation for the language server; hove
 | `Telemetry.Severity` | `Silent`, `Debug`, `Information`, `Warning`, `Error`, `Critical` |
 | `Telemetry.Event` | `name`, `severity`, `source`, operation, outcome, detail |
 | `Telemetry.Listener` | `fn(Event) -> ()` |
+| `Telemetry.Reporter` | `source`, `emit` |
 | `Telemetry.Meter` | shared `counts`, `durations`, `enrich` |
 | `Retry.Retrying` | `outcome`, `context`, `attempt`, `delay`, `duration` |
 | `CircuitBreaker.Opening` | `context`, `outcome`, `breakDuration`, `manual` |

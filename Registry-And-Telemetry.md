@@ -68,6 +68,8 @@ from it deterministically:
 module Ex16Observe
 
 import Std.Io as Io
+import Std.List as List
+import Std.Sync as Sync
 import PuduLangResilience.Context as Context
 import PuduLangResilience.Pipeline as Pipeline
 import PuduLangResilience.Randomizer as Randomizer
@@ -75,12 +77,18 @@ import PuduLangResilience.Registry as Registry
 import PuduLangResilience as Resilience
 import PuduLangResilience.Retry as Retry
 import PuduLangResilience.Strategy as Strategy
+import PuduLangResilience.Telemetry as Telemetry
+import PuduLangResilience.Telemetry.Log as Log
 import PuduLangResilience.Telemetry.Meter as Meter
 
 export fn main() -> Int {
   let meter = Meter.create()
+  let heard: Sync.Cell[Array[Telemetry.Event]] = Sync.cell([])
   let settings = Pipeline.Options{..Pipeline.defaults(),
-    name: Some("shop"), listeners: [Meter.listener(&meter)]}
+    name: Some("shop"), listeners: [Meter.listener(&meter), fn(event: Telemetry.Event) -> () {
+      let held = match Sync.get(&heard) { case Ok(list) => list case Err(_) => [] }
+      let _kept = Sync.set(&heard, held.push(event))
+    }]}
   let registry: Registry.Registry[Int, Str] =
     Registry.createWith(Registry.Options{..Registry.defaults(), pipeline: settings})
   let builder = fn(context: Registry.BuilderContext) -> Array[Strategy.Strategy[Int, Str]] {
@@ -104,6 +112,26 @@ export fn main() -> Int {
   let extraDescribed = Pipeline.describe(&extraPipeline)
   let lucky = Randomizer.chance(&Randomizer.fixed(0.0d), 0.5d)
   let unlucky = Randomizer.chance(&Randomizer.fixed(1.0d), 0.5d)
+  let half = Randomizer.fixed(0.5d)
+  let tagged = Meter.enriched(fn(_event: Telemetry.Event) -> Array[(Str, Str)] { [("tenant", "vip")] })
+  let taggedPipe = match Pipeline.buildWith(
+      &Pipeline.Options{..Pipeline.defaults(), listeners: [Meter.listener(&tagged)]}, [
+        Retry.strategy(Retry.Options{..Retry.defaults(), delay: 10})
+      ]) {
+    case Ok(found) => found
+    case Err(invalid) => panic(Pipeline.explain(&invalid))
+  }
+  let _taggedCall = Pipeline.execute(&taggedPipe, fn(_context: Context.Context) -> Resilience.Outcome[Int, Str] { Ok(1) })
+  let taggedSeries = Meter.series(&tagged)
+  let taggedOnce = List.any(&taggedSeries, |entry: (Str, Int)| entry[0].contains("tenant=vip"))
+  let source = Telemetry.Source{pipelineName: Some("shop"), pipelineInstance: None, strategyName: None}
+  let events = match Sync.get(&heard) { case Ok(list) => list case Err(_) => [] }
+  let logged = match List.find(&events, |event: Telemetry.Event| event.name == "PipelineExecuted") {
+    case Some(event) => Log.format(&event)
+    case None => "?"
+  }
+  let drawn = Randomizer.fraction(&half)
+  let scaled = Randomizer.unit(&half)
   let line = "added=" + show(added) + " duplicate=" + show(duplicate)
     + " extra=" + show(match extra { case Ok(_) => true case Err(_) => false })
     + " missing=" + show(missing == None)
@@ -113,11 +141,21 @@ export fn main() -> Int {
     + " chance=" + show(lucky) + "/" + show(unlucky)
     + " outcome=" + Resilience.summarize(&outcome)
     + " keyed=" + show(described.strategies[0].summary != extraDescribed.strategies[0].summary)
+    + " tagged=" + show(taggedOnce)
+    + " drawn=" + show(drawn == Randomizer.SCALE / 2) + "/" + show(scaled > 0.49 && scaled < 0.51)
+    + " names=" + show(Telemetry.severityName(&Telemetry.Warning) == "Warning")
+    + "/" + show(Telemetry.rank(&Telemetry.Error) == 4)
+    + "/" + show(Telemetry.sourceName(&source) == "shop")
+    + " logged=" + show(logged.contains("PipelineExecuted"))
   match Io.writeLine(line) {
     case Ok(_) => if added && !duplicate && missing == None && described.name == Some("shop")
       && Meter.series(&meter).length() == 3 && Meter.durations(&meter, "PipelineExecuted").length() == 1
       && lucky && !unlucky && outcome == Ok(7)
-      && described.strategies[0].summary != extraDescribed.strategies[0].summary { 0 } else { 2 }
+      && described.strategies[0].summary != extraDescribed.strategies[0].summary
+      && taggedOnce && drawn == Randomizer.SCALE / 2 && scaled > 0.49 && scaled < 0.51
+      && Telemetry.severityName(&Telemetry.Warning) == "Warning"
+      && Telemetry.rank(&Telemetry.Error) == 4 && Telemetry.sourceName(&source) == "shop"
+      && logged.contains("PipelineExecuted") { 0 } else { 2 }
     case Err(_) => 1
   }
 }
@@ -126,12 +164,15 @@ export fn main() -> Int {
 Output:
 
 ```
-added=true duplicate=false extra=true missing=true named=Some("shop") series=3 durations=1 chance=true/false outcome=Ok(7) keyed=true
+added=true duplicate=false extra=true missing=true named=Some("shop") series=3 durations=1 chance=true/false outcome=Ok(7) keyed=true tagged=true drawn=true/true names=true/true/true logged=true
 ```
 
 The duplicate registration changes nothing, the missing key answers `None`, and the shared
 pipeline carries its name into every description. The builder reads its key from
-`BuilderContext`, so each pipeline's retry delay — and its description — differs by tenant. Three series count the one execution because
+`BuilderContext`, so each pipeline's retry delay — and its description — differs by tenant.
+`Meter.enriched` tags every series it counts, `fraction` and `unit` read a randomizer in whole
+and fractional parts against `SCALE`, and `severityName`, `rank`, and `sourceName` render the
+pieces `Log.format` joins into one line per event. Three series count the one execution because
 the retry strategy reports its attempt alongside the pipeline's start and finish.
 
 ## Related
