@@ -46,6 +46,78 @@ The first replica pauses for five seconds, so after 50 ms the hedge starts the s
 
 `actionGenerator` builds each hedged attempt's callback from its attempt number, `delayGenerator` chooses each wait, and `onHedging` hears every attempt that starts. The default predicate hedges handled failures; narrow it with `Predicate.timeouts` to hedge only slow calls.
 
+## Generated attempts and waits
+
+`actionGenerator` builds each hedged attempt's callback from its attempt number, `delayGenerator`
+chooses each wait from the attempt, and `onHedging` hears every attempt that starts.
+`Hedging.WAIT_FOR_OUTCOME` starts the next attempt only after a handled outcome arrives instead of
+after a delay:
+
+```pudu
+module Ex14Hedging
+
+import Std.Io as Io
+import Std.Sync as Sync
+import PuduLangResilience.Context as Context
+import PuduLangResilience.Hedging as Hedging
+import PuduLangResilience.Pipeline as Pipeline
+import PuduLangResilience as Resilience
+import PuduLangResilience.Strategy as Strategy
+
+export fn main() -> Int {
+  let heard = Sync.counter(0)
+  let raced = match Pipeline.build([Hedging.strategy(Hedging.Options{..Hedging.defaults(),
+      maxHedgedAttempts: 1,
+      delayGenerator: Some(fn(_args: Hedging.DelayArguments) -> Int { 10 }),
+      actionGenerator: Some(fn(action: Hedging.Action[Str, Str]) -> Option[Strategy.Callback[Str, Str]] {
+        if action.attempt >= 1 {
+          Some(fn(_context: Context.Context) -> Resilience.Outcome[Str, Str] { Ok("hedged") })
+        } else {
+          None
+        }
+      }),
+      onHedging: Some(fn(_hedged: Hedging.Hedged) -> () {
+        let _n = Sync.increment(&heard, 1)
+      })})]) {
+    case Ok(found) => found
+    case Err(invalid) => panic(Pipeline.explain(&invalid))
+  }
+  let winner = Pipeline.execute(&raced, fn(context: Context.Context) -> Resilience.Outcome[Str, Str] {
+      Context.pause(&context, 5000) ?
+      Ok("primary")
+    })
+  let heardHedges = match Sync.increment(&heard, 0) { case Ok(n) => n case Err(_) => 0 }
+  let tries = Sync.counter(0)
+  let patient = match Pipeline.build([Hedging.strategy(Hedging.Options{..Hedging.defaults(),
+      maxHedgedAttempts: 1, delay: Hedging.WAIT_FOR_OUTCOME})]) {
+    case Ok(found) => found
+    case Err(invalid) => panic(Pipeline.explain(&invalid))
+  }
+  let waited = Pipeline.execute(&patient, fn(_context: Context.Context) -> Resilience.Outcome[Str, Str] {
+      let made = match Sync.increment(&tries, 1) { case Ok(n) => n case Err(_) => 0 }
+      if made < 2 { Resilience.raise("flaky") } else { Ok("second") }
+    })
+  let made = match Sync.increment(&tries, 0) { case Ok(n) => n case Err(_) => 0 }
+  let line = "winner=" + Resilience.summarize(&winner) + " heard=" + show(heardHedges)
+    + " waited=" + Resilience.summarize(&waited) + " tries=" + show(made)
+  match Io.writeLine(line) {
+    case Ok(_) => if winner == Ok("hedged") && heardHedges == 1
+      && waited == Ok("second") && made == 2 { 0 } else { 2 }
+    case Err(_) => 1
+  }
+}
+```
+
+Output:
+
+```
+winner=Ok("hedged") heard=1 waited=Ok("second") tries=2
+```
+
+The generated second attempt answers while the slow primary is still waiting, and the hook hears
+exactly one hedge. With `WAIT_FOR_OUTCOME`, the first attempt's handled failure starts the second
+attempt, which succeeds: two tries, one winner.
+
 ## Related
 
 - [Timeout And Fallback](Timeout-And-Fallback)

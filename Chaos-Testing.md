@@ -54,6 +54,105 @@ Half of all calls raise the injected fault before the callback runs, and the out
 
 `Chaos.Weighted.choose` picks among several faults or outcomes by weight. Each strategy reports its injections through telemetry and `onInjected`.
 
+## Every injection shape
+
+`Chaos.Outcome` answers an outcome without running the callback, `Chaos.Latency` waits first, and
+`Chaos.Behavior` runs an action whose failure is answered instead. `Chaos.always` injects every
+time; `Chaos.Weighted.choose` picks among several faults or outcomes by weight against the
+pipeline's randomizer. Each strategy reports its injections through telemetry and `onInjected`,
+which fires when the injection runs its course:
+
+```pudu
+module Ex15Chaos
+
+import Std.Io as Io
+import Std.Sync as Sync
+import PuduLangResilience.Chaos as Chaos
+import PuduLangResilience.Chaos.Behavior as Behavior
+import PuduLangResilience.Chaos.Fault as Fault
+import PuduLangResilience.Chaos.Latency as Latency
+import PuduLangResilience.Chaos.Outcome as Outcome
+import PuduLangResilience.Chaos.Weighted as Weighted
+import PuduLangResilience.Clock as Clock
+import PuduLangResilience.Context as Context
+import PuduLangResilience.Pipeline as Pipeline
+import PuduLangResilience.Randomizer as Randomizer
+import PuduLangResilience as Resilience
+
+export fn main() -> Int {
+  let calls = Sync.counter(0)
+  let quiet = fn(_context: Context.Context) -> Resilience.Outcome[Str, Str] {
+    let _n = Sync.increment(&calls, 1)
+    Ok("real")
+  }
+  let staged = match Pipeline.build([
+      Outcome.strategy(Outcome.injecting(Ok("staged"), Chaos.always()))
+    ]) {
+    case Ok(found) => found
+    case Err(invalid) => panic(Pipeline.explain(&invalid))
+  }
+  let outcome = Pipeline.execute(&staged, quiet)
+  let unrun = match Sync.increment(&calls, 0) { case Ok(n) => n case Err(_) => 0 }
+  let clock = Clock.manual(0)
+  let delayed = match Pipeline.buildWith(
+      &Pipeline.Options{..Pipeline.defaults(), clock: Clock.ofManual(&clock)}, [
+        Latency.strategy(Latency.injecting(50, Chaos.always()))
+      ]) {
+    case Ok(found) => found
+    case Err(invalid) => panic(Pipeline.explain(&invalid))
+  }
+  let slowed = Pipeline.execute(&delayed, quiet)
+  let heard = Sync.counter(0)
+  let acted = match Pipeline.build([
+      Behavior.strategy(Behavior.Options{..Behavior.defaults(),
+        injection: Chaos.always(),
+        behavior: Some(fn(_args: Chaos.Arguments) -> Result[(), Resilience.Failure[Str]] {
+          Ok(())
+        }),
+        onInjected: Some(fn(_context: Context.Context) -> () {
+          let _n = Sync.increment(&heard, 1)
+        })})
+    ]) {
+    case Ok(found) => found
+    case Err(invalid) => panic(Pipeline.explain(&invalid))
+  }
+  let behavior = Pipeline.execute(&acted, quiet)
+  let noticed = match Sync.increment(&heard, 0) { case Ok(n) => n case Err(_) => 0 }
+  let faults = [(1, Resilience.Raised("light")), (1, Resilience.Raised("heavy"))]
+  let picky = match Pipeline.buildWith(
+      &Pipeline.Options{..Pipeline.defaults(), randomizer: Randomizer.fixed(0.0d)}, [
+        Fault.strategy(Fault.Options{..Fault.defaults(),
+          injection: Chaos.always(),
+          generator: Some(Weighted.choose(&faults))})
+      ]) {
+    case Ok(found) => found
+    case Err(invalid) => panic(Pipeline.explain(&invalid))
+  }
+  let weighted = Pipeline.execute(&picky, quiet)
+  let line = "outcome=" + Resilience.summarize(&outcome) + " unrun=" + show(unrun)
+    + " slowed=" + Resilience.summarize(&slowed) + " sleeps=" + show(Clock.sleeps(&clock))
+    + " behavior=" + Resilience.summarize(&behavior) + " heard=" + show(noticed)
+    + " weighted=" + Resilience.summarize(&weighted)
+  match Io.writeLine(line) {
+    case Ok(_) => if outcome == Ok("staged") && unrun == 0 && slowed == Ok("real")
+      && Clock.sleeps(&clock) == [50] && behavior == Ok("real")
+      && noticed == 1 && weighted == Err(Resilience.Raised("light")) { 0 } else { 2 }
+    case Err(_) => 1
+  }
+}
+```
+
+Output:
+
+```
+outcome=Ok("staged") unrun=0 slowed=Ok("real") sleeps=[50] behavior=Ok("real") heard=1 weighted=The operation failed: "light"
+```
+
+The staged outcome answers without running the callback once. The latency waits 50 ms on the
+manual clock, which records the sleep, then the callback answers. The behavior succeeds, so its
+hook fires and the callback answers; had it failed, the `?` would propagate the failure before
+the hook. The fixed randomizer draws the first weighted fault every time.
+
 ## Related
 
 - [Retry](Retry)
