@@ -192,24 +192,32 @@ module Ex11Context
 
 import Std.Concurrent.Cancel as Cancel
 import Std.Io as Io
+import Std.List as List
 import Std.Sync as Sync
 import PuduLangResilience.Clock as Clock
 import PuduLangResilience.Context as Context
 import PuduLangResilience.Pipeline as Pipeline
 import PuduLangResilience as Resilience
 import PuduLangResilience.Strategy as Strategy
+import PuduLangResilience.Telemetry as Telemetry
 
 export fn main() -> Int {
   let calls = Sync.counter(0)
+  let heard: Sync.Cell[Array[Telemetry.Event]] = Sync.cell([])
   let layer = Strategy.custom[Int, Str](Some("counting"), "Counting",
     fn(runtime: Strategy.Runtime, context: Context.Context, callback: Strategy.Callback[Int, Str]) -> Resilience.Outcome[Int, Str] {
       let _slept = Clock.sleep(&runtime.clock, 25, &context.token)
+      Telemetry.report(&runtime.telemetry, &context, "CountedCall", Telemetry.Information, None, Telemetry.Executing)
       let _n = Sync.increment(&calls, 1)
       callback(context)
     })
   let manual = Clock.manual(0)
   let pipeline = match Pipeline.buildWith(
-      &Pipeline.Options{..Pipeline.defaults(), clock: Clock.ofManual(&manual)}, [layer]) {
+      &Pipeline.Options{..Pipeline.defaults(), clock: Clock.ofManual(&manual),
+        listeners: [fn(event: Telemetry.Event) -> () {
+          let held = match Sync.get(&heard) { case Ok(list) => list case Err(_) => [] }
+          let _kept = Sync.set(&heard, held.push(event))
+        }]}, [layer]) {
     case Ok(found) => found
     case Err(invalid) => panic(Pipeline.explain(&invalid))
   }
@@ -222,6 +230,14 @@ export fn main() -> Int {
   let direct = (layer.execute)(Strategy.standalone(), Context.create(),
     fn(_context: Context.Context) -> Resilience.Outcome[Int, Str] { Ok(2) })
   let counted = match Sync.increment(&calls, 0) { case Ok(n) => n case Err(_) => 0 }
+  let events = match Sync.get(&heard) { case Ok(list) => list case Err(_) => [] }
+  let reported = match List.find(&events, |event: Telemetry.Event| event.name == "CountedCall") {
+    case Some(event) => event.name + "/" + match event.source.strategyName {
+        case Some(name) => name
+        case None => "?"
+      }
+    case None => "?"
+  }
   Context.remove(&context, &flag)
   let forked = Context.fork(&context, Cancel.token())
   let fresh = Context.create()
@@ -235,10 +251,10 @@ export fn main() -> Int {
     + " adopted=" + show(Context.getOr(&fresh, &tenant, 0))
     + " stopped=" + show(calm) + "/" + show(Context.stopped(&cancellable))
     + " outcome=" + Resilience.summarize(&outcome) + " direct=" + Resilience.summarize(&direct)
-    + " sleeps=" + show(Clock.sleeps(&manual))
+    + " sleeps=" + show(Clock.sleeps(&manual)) + " reported=" + reported
   match Io.writeLine(line) {
     case Ok(_) => if counted == 2 && outcome == Ok(1) && direct == Ok(2) && !calm
-      && Clock.sleeps(&manual) == [25] { 0 } else { 2 }
+      && Clock.sleeps(&manual) == [25] && reported == "CountedCall/counting" { 0 } else { 2 }
     case Err(_) => 1
   }
 }
@@ -247,13 +263,15 @@ export fn main() -> Int {
 Output:
 
 ```
-counted=2 tenant=7 flagGone=true forked=7 adopted=7 stopped=false/true outcome=Ok(1) direct=Ok(2) sleeps=[25]
+counted=2 tenant=7 flagGone=true forked=7 adopted=7 stopped=false/true outcome=Ok(1) direct=Ok(2) sleeps=[25] reported=CountedCall/counting
 ```
 
 The counting layer runs once through the pipeline and once standalone. The tenant survives the
 fork and the adoption, the removed flag is gone, and the fresh token starts calm before its
 cancellation stops it. The layer waits through the runtime clock the pipeline lends it, so the
-manual clock records the sleep.
+manual clock records the sleep. It also reports through the runtime telemetry, and the pipeline
+names the report's source after the layer — the `forStrategy` wiring `buildWith` performs, which a
+capturing listener observes. Effect-free layers skip all of this with `Strategy.detached`.
 
 ## Related
 
