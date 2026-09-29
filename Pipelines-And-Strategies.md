@@ -68,6 +68,166 @@ Four details matter here. `Pipeline.asStrategy` nests a whole pipeline as one la
 
 `Strategy.custom` builds a layer of your own from an `Execute` function; the pipeline lends it a `Runtime` with the pipeline's clock, randomizer, and telemetry. `Pipeline.empty` runs every callback once, as given.
 
+## Predicates, outcomes, and custom layers
+
+Reactive strategies ask a `Predicate` whether an outcome is handled. The family covers raised
+errors (`raised`, `anyRaised`), values (`results`, `result`), rejections (`timeouts`,
+`brokenCircuits`, `rateLimited`), combinations (`anyOf`), and nothing (`never`). `Pipeline.empty`
+runs every callback once with no layers, and a fallback `action` computes its substitute from the
+handled outcome:
+
+```pudu
+module Ex10Predicates
+
+import Std.Io as Io
+import PuduLangResilience.Context as Context
+import PuduLangResilience.Fallback as Fallback
+import PuduLangResilience.Pipeline as Pipeline
+import PuduLangResilience.Predicate as Predicate
+import PuduLangResilience as Resilience
+import PuduLangResilience.Timeout as Timeout
+
+fn handlesDemo() -> Bool {
+  let context = Context.create()
+  let raised: Resilience.Outcome[Int, Str] = Resilience.raise("boom")
+  let timed: Resilience.Outcome[Int, Str] = Err(Resilience.TimedOut(50))
+  let valued: Resilience.Outcome[Int, Str] = Ok(42)
+  let givenRaised = Predicate.arguments(raised, context, 0)
+  let givenTimed = Predicate.arguments(timed, context, 0)
+  let givenValued = Predicate.arguments(valued, context, 0)
+  let either = [Predicate.never[Int, Str](), Predicate.failures[Int, Str]()]
+  Predicate.handles(&Predicate.raised(fn(problem: Str) -> Bool { problem == "boom" }), &givenRaised)
+    && Predicate.handles(&Predicate.anyRaised[Int, Str](), &givenRaised)
+    && Predicate.handles(&Predicate.timeouts[Int, Str](), &givenTimed)
+    && Predicate.handles(&Predicate.results(fn(value: Int) -> Bool { value == 42 }), &givenValued)
+    && Predicate.handles(&Predicate.result(42), &givenValued)
+    && Predicate.handles(&Predicate.anyOf(&either), &givenRaised)
+    && !Predicate.handles(&Predicate.brokenCircuits[Int, Str](), &givenTimed)
+    && !Predicate.handles(&Predicate.rateLimited[Int, Str](), &givenTimed)
+}
+
+fn outcomeDemo() -> Str {
+  let own: Resilience.Failure[Str] = Resilience.Raised("boom")
+  let gone: Resilience.Failure[Str] = Resilience.Cancelled("gone")
+  let limited: Resilience.Failure[Str] = Resilience.RateLimited(None)
+  let broken: Resilience.Failure[Str] = Resilience.BrokenCircuit(1000)
+  let parts = [
+    show(Resilience.raised(&own) == Some("boom")),
+    show(Resilience.isCancellation(&gone)),
+    show(Resilience.isRejection(&limited)),
+    Resilience.describe(&broken),
+    Resilience.summarize(&Resilience.succeed(7))]
+  parts.join(" ")
+}
+
+export fn main() -> Int {
+  let empty = Pipeline.empty[Int, Str]()
+  let bare = Pipeline.execute(&empty, fn(_context: Context.Context) -> Resilience.Outcome[Int, Str] { Ok(1) })
+  let pipeline = match Pipeline.build([
+      Fallback.strategy(Fallback.Options{..Fallback.defaults(),
+        shouldHandle: Predicate.timeouts[Int, Str](),
+        action: Some(fn(_given: Predicate.Arguments[Int, Str]) -> Resilience.Outcome[Int, Str] { Ok(0) })}),
+      Timeout.strategy(Timeout.after(50))
+    ]) {
+    case Ok(found) => found
+    case Err(invalid) => panic(Pipeline.explain(&invalid))
+  }
+  let slow = fn(context: Context.Context) -> Resilience.Outcome[Int, Str] {
+    Context.pause(&context, 5000) ?
+    Ok(1)
+  }
+  let saved = Pipeline.execute(&pipeline, slow)
+  let line = "predicates=" + show(handlesDemo()) + " bare=" + Resilience.summarize(&bare)
+    + " saved=" + Resilience.summarize(&saved) + " outcomes=" + outcomeDemo()
+  match Io.writeLine(line) {
+    case Ok(_) => if handlesDemo() && bare == Ok(1) && saved == Ok(0) { 0 } else { 2 }
+    case Err(_) => 1
+  }
+}
+```
+
+Output:
+
+```
+predicates=true bare=Ok(1) saved=Ok(0) outcomes=true true true The circuit is open; it may be tried again in 1000 ms. Ok(7)
+```
+
+Every predicate answers as named, including the negative cases. The empty pipeline passes its
+callback through untouched. The slow callback times out after 50 ms and the fallback substitutes
+`Ok("cached")` — but only because its predicate handles timeouts. On the `Outcome` side,
+`raised` unwraps the callback's own error, `isCancellation` and `isRejection` sort failures, and
+`describe` and `summarize` render them in one line.
+
+## Context keys and cancellation
+
+`Context` keys are typed: `textKey`, `intKey`, `boolKey`, or a custom `key` with its own encoding.
+`getOr` answers a fallback, `has` and `remove` track presence, and `fork` snapshots a context
+under a new token while `adopt` merges one context's properties into another. `cancel` fires a
+context's token and `stopped` reports it. `Strategy.custom` builds a layer from an `Execute`
+function, which the pipeline runs with its own clock, randomizer, and telemetry — or with
+`Strategy.standalone` when a layer runs on its own:
+
+```pudu
+module Ex11Context
+
+import Std.Concurrent.Cancel as Cancel
+import Std.Io as Io
+import Std.Sync as Sync
+import PuduLangResilience.Context as Context
+import PuduLangResilience.Pipeline as Pipeline
+import PuduLangResilience as Resilience
+import PuduLangResilience.Strategy as Strategy
+
+export fn main() -> Int {
+  let calls = Sync.counter(0)
+  let layer = Strategy.custom[Int, Str](Some("counting"), "Counting",
+    fn(_runtime: Strategy.Runtime, context: Context.Context, callback: Strategy.Callback[Int, Str]) -> Resilience.Outcome[Int, Str] {
+      let _n = Sync.increment(&calls, 1)
+      callback(context)
+    })
+  let pipeline = match Pipeline.build([layer]) {
+    case Ok(found) => found
+    case Err(invalid) => panic(Pipeline.explain(&invalid))
+  }
+  let tenant = Context.intKey("tenant")
+  let flag = Context.boolKey("flag")
+  let context = Context.keyed("order-9")
+  Context.set(&context, &tenant, 7)
+  Context.set(&context, &flag, true)
+  let outcome = Pipeline.runWith(&pipeline, context, fn(_context: Context.Context) -> Result[Int, Str] { Ok(1) })
+  let direct = (layer.execute)(Strategy.standalone(), Context.create(),
+    fn(_context: Context.Context) -> Resilience.Outcome[Int, Str] { Ok(2) })
+  let counted = match Sync.increment(&calls, 0) { case Ok(n) => n case Err(_) => 0 }
+  Context.remove(&context, &flag)
+  let forked = Context.fork(&context, Cancel.token())
+  let fresh = Context.create()
+  Context.adopt(&fresh, &context)
+  let cancellable = Context.cancellable(Cancel.token())
+  let calm = Context.stopped(&cancellable)
+  Context.cancel(&cancellable, "done")
+  let line = "counted=" + show(counted) + " tenant=" + show(Context.getOr(&context, &tenant, 0))
+    + " flagGone=" + show(!Context.has(&context, &flag))
+    + " forked=" + show(Context.getOr(&forked, &tenant, 0))
+    + " adopted=" + show(Context.getOr(&fresh, &tenant, 0))
+    + " stopped=" + show(calm) + "/" + show(Context.stopped(&cancellable))
+    + " outcome=" + Resilience.summarize(&outcome) + " direct=" + Resilience.summarize(&direct)
+  match Io.writeLine(line) {
+    case Ok(_) => if counted == 2 && outcome == Ok(1) && direct == Ok(2) && !calm { 0 } else { 2 }
+    case Err(_) => 1
+  }
+}
+```
+
+Output:
+
+```
+counted=2 tenant=7 flagGone=true forked=7 adopted=7 stopped=false/true outcome=Ok(1) direct=Ok(2)
+```
+
+The counting layer runs once through the pipeline and once standalone. The tenant survives the
+fork and the adoption, the removed flag is gone, and the fresh token starts calm before its
+cancellation stops it.
+
 ## Related
 
 - [Getting Started](Getting-Started)
