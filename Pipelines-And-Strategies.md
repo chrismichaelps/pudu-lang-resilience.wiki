@@ -120,6 +120,8 @@ fn outcomeDemo() -> Str {
   parts.join(" ")
 }
 
+fn timedOutcome() -> Resilience.Outcome[Int, Str] { Err(Resilience.TimedOut(50)) }
+
 export fn main() -> Int {
   let empty = Pipeline.empty[Int, Str]()
   let bare = Pipeline.execute(&empty, fn(_context: Context.Context) -> Resilience.Outcome[Int, Str] { Ok(1) })
@@ -137,10 +139,26 @@ export fn main() -> Int {
     Ok(1)
   }
   let saved = Pipeline.execute(&pipeline, slow)
+  let lifted: Resilience.Outcome[Int, Str] = Resilience.lift(Ok(1))
+  let dropped: Resilience.Outcome[Int, Str] = Resilience.lift(Err("gone"))
+  let onlyTimed = Predicate.failure(fn(failure: Resilience.Failure[Str]) -> Bool {
+    match failure {
+      case Resilience.TimedOut(_) => true
+      case _ => false
+    }
+  })
+  let defaultsProblem = match Pipeline.build([Fallback.strategy(Fallback.defaults[Int, Str]())]) {
+    case Ok(_) => 0
+    case Err(invalid) => invalid.problems.length()
+  }
   let line = "predicates=" + show(handlesDemo()) + " bare=" + Resilience.summarize(&bare)
     + " saved=" + Resilience.summarize(&saved) + " outcomes=" + outcomeDemo()
+    + " lifted=" + show(lifted == Ok(1)) + "/" + show(dropped == Err(Resilience.Raised("gone")))
+    + " timedOnly=" + show(Predicate.handles(&onlyTimed, &Predicate.arguments(timedOutcome(), Context.create(), 0)))
+    + " defaultsProblems=" + show(defaultsProblem)
   match Io.writeLine(line) {
-    case Ok(_) => if handlesDemo() && bare == Ok(1) && saved == Ok(0) { 0 } else { 2 }
+    case Ok(_) => if handlesDemo() && bare == Ok(1) && saved == Ok(0)
+      && lifted == Ok(1) && defaultsProblem == 1 { 0 } else { 2 }
     case Err(_) => 1
   }
 }
@@ -149,14 +167,16 @@ export fn main() -> Int {
 Output:
 
 ```
-predicates=true bare=Ok(1) saved=Ok(0) outcomes=true true true The circuit is open; it may be tried again in 1000 ms. Ok(7)
+predicates=true bare=Ok(1) saved=Ok(0) outcomes=true true true The circuit is open; it may be tried again in 1000 ms. Ok(7) lifted=true/true timedOnly=true defaultsProblems=1
 ```
 
 Every predicate answers as named, including the negative cases. The empty pipeline passes its
 callback through untouched. The slow callback times out after 50 ms and the fallback substitutes
 `Ok("cached")` — but only because its predicate handles timeouts. On the `Outcome` side,
 `raised` unwraps the callback's own error, `isCancellation` and `isRejection` sort failures, and
-`describe` and `summarize` render them in one line.
+`describe` and `summarize` render them in one line. `lift` turns a plain `Result` into an
+`Outcome`, a custom failure predicate handles one failure shape, and building with a defaulted
+fallback reports its missing action as a build problem.
 
 ## Context keys and cancellation
 
@@ -173,6 +193,7 @@ module Ex11Context
 import Std.Concurrent.Cancel as Cancel
 import Std.Io as Io
 import Std.Sync as Sync
+import PuduLangResilience.Clock as Clock
 import PuduLangResilience.Context as Context
 import PuduLangResilience.Pipeline as Pipeline
 import PuduLangResilience as Resilience
@@ -181,11 +202,14 @@ import PuduLangResilience.Strategy as Strategy
 export fn main() -> Int {
   let calls = Sync.counter(0)
   let layer = Strategy.custom[Int, Str](Some("counting"), "Counting",
-    fn(_runtime: Strategy.Runtime, context: Context.Context, callback: Strategy.Callback[Int, Str]) -> Resilience.Outcome[Int, Str] {
+    fn(runtime: Strategy.Runtime, context: Context.Context, callback: Strategy.Callback[Int, Str]) -> Resilience.Outcome[Int, Str] {
+      let _slept = Clock.sleep(&runtime.clock, 25, &context.token)
       let _n = Sync.increment(&calls, 1)
       callback(context)
     })
-  let pipeline = match Pipeline.build([layer]) {
+  let manual = Clock.manual(0)
+  let pipeline = match Pipeline.buildWith(
+      &Pipeline.Options{..Pipeline.defaults(), clock: Clock.ofManual(&manual)}, [layer]) {
     case Ok(found) => found
     case Err(invalid) => panic(Pipeline.explain(&invalid))
   }
@@ -211,8 +235,10 @@ export fn main() -> Int {
     + " adopted=" + show(Context.getOr(&fresh, &tenant, 0))
     + " stopped=" + show(calm) + "/" + show(Context.stopped(&cancellable))
     + " outcome=" + Resilience.summarize(&outcome) + " direct=" + Resilience.summarize(&direct)
+    + " sleeps=" + show(Clock.sleeps(&manual))
   match Io.writeLine(line) {
-    case Ok(_) => if counted == 2 && outcome == Ok(1) && direct == Ok(2) && !calm { 0 } else { 2 }
+    case Ok(_) => if counted == 2 && outcome == Ok(1) && direct == Ok(2) && !calm
+      && Clock.sleeps(&manual) == [25] { 0 } else { 2 }
     case Err(_) => 1
   }
 }
@@ -221,12 +247,13 @@ export fn main() -> Int {
 Output:
 
 ```
-counted=2 tenant=7 flagGone=true forked=7 adopted=7 stopped=false/true outcome=Ok(1) direct=Ok(2)
+counted=2 tenant=7 flagGone=true forked=7 adopted=7 stopped=false/true outcome=Ok(1) direct=Ok(2) sleeps=[25]
 ```
 
 The counting layer runs once through the pipeline and once standalone. The tenant survives the
 fork and the adoption, the removed flag is gone, and the fresh token starts calm before its
-cancellation stops it.
+cancellation stops it. The layer waits through the runtime clock the pipeline lends it, so the
+manual clock records the sleep.
 
 ## Related
 
