@@ -51,10 +51,10 @@ Full function signatures carry `///` documentation for the language server; hove
 | `Strategy.custom`, `Strategy.standalone`, `Context.create`, `Context.keyed`, `Context.cancellable`, `Context.withToken`, `Context.key`, `Context.textKey`, `Context.intKey`, `Context.boolKey`, `Context.set`, `Context.get`, `Context.getOr`, `Context.has`, `Context.remove`, `Context.names`, `Context.fork`, `Context.adopt`, `Context.cancel`, `Context.stopped`, `Context.check`, `Context.pause` | [Pipelines And Strategies](Pipelines-And-Strategies) |
 | `Retry.strategy`, `Retry.defaults`, `Retry.validate`, `Retry.UNLIMITED` | [Retry](Retry) |
 | `CircuitBreaker.strategy`, `CircuitBreaker.stateProvider`, `CircuitBreaker.state` | [Circuit Breaking](Circuit-Breaking) |
-| `CircuitBreaker.manualControl`, `CircuitBreaker.isolate`, `CircuitBreaker.close`, `CircuitBreaker.isIsolated`, `CircuitBreaker.lastHandled`, `CircuitBreaker.breakDurationGenerator` | [Circuit Breaking](Circuit-Breaking) |
-| `Timeout.strategy`, `Timeout.after`, `Timeout.generator`, `Fallback.strategy`, `Fallback.withValue`, `Fallback.onFallback` | [Timeout And Fallback](Timeout-And-Fallback) |
+| `CircuitBreaker.manualControl`, `CircuitBreaker.isolate`, `CircuitBreaker.close`, `CircuitBreaker.isIsolated`, `CircuitBreaker.lastHandled`, `CircuitBreaker.breakDurationGenerator`, `CircuitBreaker.onOpened`, `CircuitBreaker.onClosed`, `CircuitBreaker.onHalfOpened` | [Circuit Breaking](Circuit-Breaking) |
+| `Timeout.strategy`, `Timeout.after`, `Timeout.generator`, `Timeout.onTimeout`, `Fallback.strategy`, `Fallback.withValue`, `Fallback.action`, `Fallback.onFallback` | [Timeout And Fallback](Timeout-And-Fallback) |
 | `RateLimiter.strategy`, `RateLimiter.using`, `RateLimiter.concurrency`, `RateLimiter.partitioned`, `Limiter.acquire`, `Limiter.attempt`, `Limiter.isGranted`, `Limiter.release`, `Limiter.chain`, `Limiter.replenish`, `Limiter.statistics`, `Limiter.refused`, `Limiter.granted` | [Rate Limiting](Rate-Limiting) |
-| `Hedging.strategy`, `Hedging.WAIT_FOR_OUTCOME`, `Hedging.actionGenerator`, `Hedging.delayGenerator`, `Hedging.onHedging` | [Hedging](Hedging) |
+| `Hedging.strategy`, `Hedging.WAIT_FOR_OUTCOME`, `Hedging.actionGenerator`, `Hedging.delayGenerator`, `Hedging.onHedging`, `Hedging.Action`, `Hedging.DelayArguments`, `Hedging.Hedged` | [Hedging](Hedging) |
 | `Chaos.atRate`, `Chaos.always`, `Chaos.shouldInject`, `Chaos.Fault.injecting`, `Chaos.Outcome.injecting`, `Chaos.Latency.injecting`, `Chaos.Behavior.injecting`, `Chaos.Weighted.choose`, `Clock.sleeps` | [Chaos Testing](Chaos-Testing) |
 | `Registry.create`, `Registry.tryAddBuilder`, `Registry.get`, `Registry.reload`, `Registry.keys`, `Registry.explain` | [Registry And Telemetry](Registry-And-Telemetry) |
 | `Registry.createWith`, `Registry.getOrAdd`, `Registry.tryGet`, `Meter.create`, `Meter.enriched`, `Meter.listener`, `Meter.count`, `Meter.series`, `Meter.durations`, `Log.listener`, `Log.format`, `Randomizer.fixed`, `Randomizer.fraction`, `Randomizer.unit`, `Randomizer.chance`, `Telemetry.severityName`, `Telemetry.rank`, `Telemetry.sourceName` | [Registry And Telemetry](Registry-And-Telemetry) |
@@ -90,6 +90,12 @@ Full function signatures carry `///` documentation for the language server; hove
 | `Telemetry.Reporter` | `source`, `emit` |
 | `Telemetry.Meter` | shared `counts`, `durations`, `enrich` |
 | `Retry.Retrying` | `outcome`, `context`, `attempt`, `delay`, `duration` |
+| `CircuitBreaker.Closing` | `context`, `outcome`, `manual` |
+| `Pipeline.Invalid` | `problems` |
+| `Pipeline.Descriptor` | `name`, `instance`, `strategies` |
+| `Pipeline.Described` | `name`, `kind`, `summary` |
+| `Strategy.Callback` | `fn(Context) -> Outcome` |
+| `Strategy.Execute` | `fn(Runtime, Context, Callback) -> Outcome` |
 | `CircuitBreaker.Opening` | `context`, `outcome`, `breakDuration`, `manual` |
 | `Hedging.Hedged` | `primaryContext`, `actionContext`, `attempt` |
 | `Timeout.Elapsed` | `context`, `timeout` |

@@ -164,12 +164,13 @@ export fn main() -> Int {
 Output:
 
 ```
-added=true duplicate=false extra=true missing=true named=Some("shop") series=3 durations=1 chance=true/false outcome=Ok(7) keyed=true tagged=true drawn=true/true names=true/true/true logged=true
+added=true duplicate=false extra=true missing=true named=Some("shop") series=3 durations=1 chance=true/false outcome=Ok(7) keyed=true tagged=true drawn=true/true names=true/true/true logged=true catalogued=2 lost=No pipeline builder is registered for 'nope'.
 ```
 
 The duplicate registration changes nothing, the missing key answers `None`, and the shared
 pipeline carries its name into every description. The builder reads its key from
 `BuilderContext`, so each pipeline's retry delay — and its description — differs by tenant.
+`Registry.keys` lists every registered key, and a miss explains itself through `Registry.explain`.
 `Meter.enriched` tags every series it counts, `fraction` and `unit` read a randomizer in whole
 and fractional parts against `SCALE`, and `severityName`, `rank`, and `sourceName` render the
 pieces `Log.format` joins into one line per event.
