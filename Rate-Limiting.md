@@ -140,10 +140,12 @@ export fn main() -> Int {
   }
   let held = Limiter.acquire(&bucket, 1, &token)
   let rejected = Sync.counter(0)
+  let hint: Sync.Cell[Option[Int]] = Sync.cell(None)
   let guarding = match Pipeline.build([RateLimiter.strategy(RateLimiter.Options{
       ..RateLimiter.using(bucket),
-      onRejected: Some(fn(_rejected: RateLimiter.Rejected) -> () {
+      onRejected: Some(fn(refused: RateLimiter.Rejected) -> () {
         let _n = Sync.increment(&rejected, 1)
+        let _kept = Sync.set(&hint, refused.retryAfter)
       })})]) {
     case Ok(found) => found
     case Err(invalid) => panic(Pipeline.explain(&invalid))
@@ -151,6 +153,7 @@ export fn main() -> Int {
   let request = fn(_context: Context.Context) -> Resilience.Outcome[Int, Str] { Ok(1) }
   let denied = Pipeline.execute(&guarding, request)
   let heard = match Sync.increment(&rejected, 0) { case Ok(n) => n case Err(_) => 0 }
+  let hinted = match Sync.get(&hint) { case Ok(hint) => hint case Err(_) => None }
   Limiter.release(&held)
   Clock.advance(&clock, 1000)
   let admitted = Pipeline.execute(&guarding, request)
@@ -188,7 +191,7 @@ export fn main() -> Int {
     + "/" + show(Limiter.isGranted(&slideThree))
     + " refill=" + show(refilled) + "/" + show(Limiter.isGranted(&again))
     + " counts=" + show(counts.succeeded) + "/" + show(counts.failed)
-    + " denied=" + show(isRejection(&denied)) + " heard=" + show(heard)
+    + " denied=" + show(isRejection(&denied)) + " heard=" + show(heard) + " hint=" + show(hinted)
     + " admitted=" + Resilience.summarize(&admitted) + " roomy=" + Resilience.summarize(&roomyCall)
     + " partitions=" + show(vipCall == Ok(1)) + "/" + show(plainCall == Ok(1))
     + "/" + show(Partitioned.statistics(&partitions, "vip") != None)
@@ -200,7 +203,7 @@ export fn main() -> Int {
       && !Limiter.isGranted(&third) && !Limiter.isGranted(&chainedLease)
       && Limiter.isGranted(&slideOne) && Limiter.isGranted(&slideTwo) && !Limiter.isGranted(&slideThree)
       && refilled && Limiter.isGranted(&again) && counts.succeeded == 2 && counts.failed == 1
-      && isRejection(&denied) && heard == 1 && admitted == Ok(1) && roomyCall == Ok(1)
+      && isRejection(&denied) && heard == 1 && hinted == Some(1000) && admitted == Ok(1) && roomyCall == Ok(1)
       && vipCall == Ok(1) && plainCall == Ok(1) && invalid.length() == 1
       && !Limiter.isGranted(&bare) && Limiter.isGranted(&gifted) && returned == 1 { 0 } else { 2 }
     case Err(_) => 1
@@ -211,12 +214,13 @@ export fn main() -> Int {
 Output:
 
 ```
-grants=true/true/false/false sliding=true/true/false refill=true/true counts=2/1 denied=true heard=1 admitted=Ok(1) roomy=Ok(1) partitions=true/true/true invalidOpts=1 refused=false gifted=true once=1
+grants=true/true/false/false sliding=true/true/false refill=true/true counts=2/1 denied=true heard=1 hint=Some(1000) admitted=Ok(1) roomy=Ok(1) partitions=true/true/true invalidOpts=1 refused=false gifted=true once=1
 ```
 
 Two permits admit twice and refuse the third, including through the chain. The hand-filled bucket
 refills on request and reports two successes against one failure. Holding the shared bucket's only
-permit rejects the pipeline's execution and fires `onRejected`; advancing the clock refills it.
+permit rejects the pipeline's execution and fires `onRejected` with a 1000 ms hint; advancing the
+clock refills it.
 Each tenant gets its own limiter with its own counts. Every limiter constructor validates too:
 zero permits is one problem, reported before anything runs. `Limiter.refused` builds a lease that
 holds nothing while `Limiter.granted` builds one that runs its handoff exactly once, however often
