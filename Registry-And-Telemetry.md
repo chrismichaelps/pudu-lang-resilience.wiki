@@ -172,7 +172,20 @@ pipeline carries its name into every description. The builder reads its key from
 `BuilderContext`, so each pipeline's retry delay — and its description — differs by tenant.
 `Meter.enriched` tags every series it counts, `fraction` and `unit` read a randomizer in whole
 and fractional parts against `SCALE`, and `severityName`, `rank`, and `sourceName` render the
-pieces `Log.format` joins into one line per event. Three series count the one execution because
+pieces `Log.format` joins into one line per event.
+
+## Events a listener hears
+
+`Constants.Events` names every event the package reports. A meter series starts with one of these
+names, so this is also the vocabulary for reading `series` and `durations`:
+
+| When | Event |
+| --- | --- |
+| An execution starts, an attempt runs, an execution finishes | `PipelineExecuting`, `ExecutionAttempt`, `PipelineExecuted` |
+| A retry waits | `OnRetry` |
+| A circuit opens, closes, admits its probe | `OnCircuitOpened`, `OnCircuitClosed`, `OnCircuitHalfOpened` |
+| A fallback substitutes, a hedge starts, a timeout cancels, a limiter refuses | `OnFallback`, `OnHedging`, `OnTimeout`, `OnRateLimiterRejected` |
+| Chaos injects | `Chaos.OnFault`, `Chaos.OnOutcome`, `Chaos.OnLatency`, `Chaos.OnBehavior` | Three series count the one execution because
 the retry strategy reports its attempt alongside the pipeline's start and finish.
 
 ## Related
