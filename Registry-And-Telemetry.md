@@ -83,8 +83,9 @@ export fn main() -> Int {
     name: Some("shop"), listeners: [Meter.listener(&meter)]}
   let registry: Registry.Registry[Int, Str] =
     Registry.createWith(Registry.Options{..Registry.defaults(), pipeline: settings})
-  let builder = fn(_context: Registry.BuilderContext) -> Array[Strategy.Strategy[Int, Str]] {
-    [Retry.strategy(Retry.Options{..Retry.defaults(), delay: 10})]
+  let builder = fn(context: Registry.BuilderContext) -> Array[Strategy.Strategy[Int, Str]] {
+    let delay = if context.key == "shop" { 10 } else { 20 }
+    [Retry.strategy(Retry.Options{..Retry.defaults(), delay: delay})]
   }
   let added = Registry.tryAddBuilder(&registry, "shop", builder)
   let duplicate = Registry.tryAddBuilder(&registry, "shop", builder)
@@ -96,6 +97,11 @@ export fn main() -> Int {
   }
   let outcome = Pipeline.execute(&pipeline, fn(_context: Context.Context) -> Resilience.Outcome[Int, Str] { Ok(7) })
   let described = Pipeline.describe(&pipeline)
+  let extraPipeline = match extra {
+    case Ok(found) => found
+    case Err(problem) => panic(Registry.explain(&problem))
+  }
+  let extraDescribed = Pipeline.describe(&extraPipeline)
   let lucky = Randomizer.chance(&Randomizer.fixed(0.0d), 0.5d)
   let unlucky = Randomizer.chance(&Randomizer.fixed(1.0d), 0.5d)
   let line = "added=" + show(added) + " duplicate=" + show(duplicate)
@@ -106,10 +112,12 @@ export fn main() -> Int {
     + " durations=" + show(Meter.durations(&meter, "PipelineExecuted").length())
     + " chance=" + show(lucky) + "/" + show(unlucky)
     + " outcome=" + Resilience.summarize(&outcome)
+    + " keyed=" + show(described.strategies[0].summary != extraDescribed.strategies[0].summary)
   match Io.writeLine(line) {
     case Ok(_) => if added && !duplicate && missing == None && described.name == Some("shop")
       && Meter.series(&meter).length() == 3 && Meter.durations(&meter, "PipelineExecuted").length() == 1
-      && lucky && !unlucky && outcome == Ok(7) { 0 } else { 2 }
+      && lucky && !unlucky && outcome == Ok(7)
+      && described.strategies[0].summary != extraDescribed.strategies[0].summary { 0 } else { 2 }
     case Err(_) => 1
   }
 }
@@ -118,11 +126,12 @@ export fn main() -> Int {
 Output:
 
 ```
-added=true duplicate=false extra=true missing=true named=Some("shop") series=3 durations=1 chance=true/false outcome=Ok(7)
+added=true duplicate=false extra=true missing=true named=Some("shop") series=3 durations=1 chance=true/false outcome=Ok(7) keyed=true
 ```
 
 The duplicate registration changes nothing, the missing key answers `None`, and the shared
-pipeline carries its name into every description. Three series count the one execution because
+pipeline carries its name into every description. The builder reads its key from
+`BuilderContext`, so each pipeline's retry delay — and its description — differs by tenant. Three series count the one execution because
 the retry strategy reports its attempt alongside the pipeline's start and finish.
 
 ## Related

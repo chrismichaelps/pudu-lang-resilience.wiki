@@ -173,6 +173,7 @@ export fn main() -> Int {
   Context.set(&vip, &tenant, "vip")
   let vipCall = Pipeline.executeWith(&shared, vip, request)
   let plainCall = Pipeline.execute(&shared, request)
+  let invalid = Concurrency.validate(&Concurrency.Options{..Concurrency.defaults(), permitLimit: 0})
   let line = "grants=" + show(Limiter.isGranted(&first)) + "/" + show(Limiter.isGranted(&second))
     + "/" + show(Limiter.isGranted(&third)) + "/" + show(Limiter.isGranted(&chainedLease))
     + " sliding=" + show(Limiter.isGranted(&slideOne)) + "/" + show(Limiter.isGranted(&slideTwo))
@@ -183,13 +184,14 @@ export fn main() -> Int {
     + " admitted=" + Resilience.summarize(&admitted) + " roomy=" + Resilience.summarize(&roomyCall)
     + " partitions=" + show(vipCall == Ok(1)) + "/" + show(plainCall == Ok(1))
     + "/" + show(Partitioned.statistics(&partitions, "vip") != None)
+    + " invalidOpts=" + show(invalid.length())
   match Io.writeLine(line) {
     case Ok(_) => if Limiter.isGranted(&first) && Limiter.isGranted(&second)
       && !Limiter.isGranted(&third) && !Limiter.isGranted(&chainedLease)
       && Limiter.isGranted(&slideOne) && Limiter.isGranted(&slideTwo) && !Limiter.isGranted(&slideThree)
       && refilled && Limiter.isGranted(&again) && counts.succeeded == 2 && counts.failed == 1
       && isRejection(&denied) && heard == 1 && admitted == Ok(1) && roomyCall == Ok(1)
-      && vipCall == Ok(1) && plainCall == Ok(1) { 0 } else { 2 }
+      && vipCall == Ok(1) && plainCall == Ok(1) && invalid.length() == 1 { 0 } else { 2 }
     case Err(_) => 1
   }
 }
@@ -198,13 +200,14 @@ export fn main() -> Int {
 Output:
 
 ```
-grants=true/true/false/false sliding=true/true/false refill=true/true counts=2/1 denied=true heard=1 admitted=Ok(1) roomy=Ok(1) partitions=true/true/true
+grants=true/true/false/false sliding=true/true/false refill=true/true counts=2/1 denied=true heard=1 admitted=Ok(1) roomy=Ok(1) partitions=true/true/true invalidOpts=1
 ```
 
 Two permits admit twice and refuse the third, including through the chain. The hand-filled bucket
 refills on request and reports two successes against one failure. Holding the shared bucket's only
 permit rejects the pipeline's execution and fires `onRejected`; advancing the clock refills it.
-Each tenant gets its own limiter with its own counts.
+Each tenant gets its own limiter with its own counts. Every limiter constructor validates too:
+zero permits is one problem, reported before anything runs.
 
 Two details matter here. Releasing a token-bucket lease does not mint a token: permits return on
 a time schedule, so the refill above comes from the advanced clock, not the release. And a

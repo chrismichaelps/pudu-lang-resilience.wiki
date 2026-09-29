@@ -59,6 +59,41 @@ Full function signatures carry `///` documentation for the language server; hove
 | `Registry.create`, `Registry.tryAddBuilder`, `Registry.get`, `Registry.reload`, `Registry.keys`, `Registry.explain` | [Registry And Telemetry](Registry-And-Telemetry) |
 | `Registry.createWith`, `Registry.getOrAdd`, `Registry.tryGet`, `Meter.create`, `Meter.listener`, `Meter.count`, `Meter.series`, `Meter.durations`, `Log.listener`, `Randomizer.fixed`, `Randomizer.chance` | [Registry And Telemetry](Registry-And-Telemetry) |
 
+## Core types
+
+| Type | Shape |
+| --- | --- |
+| `Failure` | `Raised(E)`, `TimedOut(Int)`, `BrokenCircuit(Int)`, `IsolatedCircuit`, `RateLimited(Option[Int])`, `Cancelled(Str)`, `Crashed(Str)` |
+| `Outcome[T, E]` | `Result[T, Failure[E]]` |
+| `Pipeline` | `name`, `instance`, `strategies`, `clock`, `telemetry`, `run` |
+| `Strategy` | `name`, `kind`, `summary`, `problems`, `attach`, `execute` |
+| `Runtime` | `clock`, `randomizer`, `telemetry` |
+| `Context` | `operationKey`, `token`, typed `properties` |
+| `Context.Key[T]` | `name`, `encode`, `decode` |
+| `Predicate` | `fn(Arguments[T, E]) -> Bool` over `outcome`, `context`, `attempt` |
+| `Registry` | `options`, shared `entries` |
+| `RegistryError` | `NotFound(Str)`, `Invalid(Str, Pipeline.Invalid)` |
+| `Registry.BuilderContext` | `key`, `builderName`, `instanceName` |
+| `Limiter.Limiter` | `acquire`, `attempt`, `statistics`, `replenish` |
+| `Limiter.Lease` | `grant`, `release` |
+| `Limiter.Grant` | `Granted`, `Denied(Option[Int])`, `Abandoned(Str)` |
+| `Limiter.Statistics` | `available`, `queued`, `failed`, `succeeded` |
+| `Limiter.QueueOrder` | `OldestFirst`, `NewestFirst` |
+| `Limiter.Partitioned.Partition` | `key`, `create` |
+| `Chaos.Injection` | `rate`, `rateGenerator`, `enabled`, `enabledGenerator` |
+| `Clock.Clock` | `now`, `sleep` through system or manual time |
+| `Clock.Manual` | shared `time` and recorded `sleeps` |
+| `Randomizer` | `draw` over system, seeded, or fixed chance |
+| `Telemetry.Severity` | `Silent`, `Debug`, `Information`, `Warning`, `Error`, `Critical` |
+| `Telemetry.Event` | `name`, `severity`, `source`, operation, outcome, detail |
+| `Telemetry.Listener` | `fn(Event) -> ()` |
+| `Telemetry.Meter` | shared `counts`, `durations`, `enrich` |
+| `Retry.Retrying` | `outcome`, `context`, `attempt`, `delay`, `duration` |
+| `CircuitBreaker.Opening` | `context`, `outcome`, `breakDuration`, `manual` |
+| `Hedging.Hedged` | `primaryContext`, `actionContext`, `attempt` |
+| `Timeout.Elapsed` | `context`, `timeout` |
+| `RateLimiter.Rejected` | `context`, `retryAfter` |
+
 `Domain`, `Utils`, `Constants`, `Limiter.Engine`, and `Hedging.Attempts` are implementation layers:
 pure algorithms and shared machinery with no effects of their own. Strategies reach time, chance,
 and telemetry only through the `Strategy.Runtime` the pipeline lends them.
