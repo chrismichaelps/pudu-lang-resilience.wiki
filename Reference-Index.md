@@ -40,6 +40,29 @@ Every module in `@chrismichaelps/pudu-lang-resilience@0.1.0`, with its chapter.
 
 Full function signatures carry `///` documentation for the language server; hover any name in an editor to read it. The per-module design notes live in the repository `wiki/src` mirrors.
 
+## Key functions by chapter
+
+| Function | Chapter |
+| --- | --- |
+| `Pipeline.build`, `Pipeline.execute`, `Pipeline.run`, `Resilience.summarize` | [Getting Started](Getting-Started) |
+| `Pipeline.buildWith`, `Pipeline.executeWith`, `Pipeline.runWith`, `Pipeline.asStrategy`, `Pipeline.describe`, `Pipeline.explain`, `Pipeline.empty` | [Pipelines And Strategies](Pipelines-And-Strategies) |
+| `Predicate.failures`, `Predicate.never`, `Predicate.anyOf`, `Predicate.handles`, `Predicate.raised`, `Predicate.anyRaised`, `Predicate.results`, `Predicate.result`, `Predicate.timeouts`, `Predicate.brokenCircuits`, `Predicate.rateLimited` | [Pipelines And Strategies](Pipelines-And-Strategies) |
+| `Resilience.succeed`, `Resilience.raise`, `Resilience.lift`, `Resilience.raised`, `Resilience.isCancellation`, `Resilience.isRejection`, `Resilience.describe` | [Pipelines And Strategies](Pipelines-And-Strategies) |
+| `Strategy.custom`, `Strategy.standalone`, `Context.create`, `Context.keyed`, `Context.cancellable`, `Context.withToken`, `Context.key`, `Context.textKey`, `Context.intKey`, `Context.boolKey`, `Context.set`, `Context.get`, `Context.getOr`, `Context.has`, `Context.remove`, `Context.names`, `Context.fork`, `Context.adopt`, `Context.cancel`, `Context.stopped`, `Context.check`, `Context.pause` | [Pipelines And Strategies](Pipelines-And-Strategies) |
+| `Retry.strategy`, `Retry.defaults`, `Retry.validate`, `Retry.UNLIMITED` | [Retry](Retry) |
+| `CircuitBreaker.strategy`, `CircuitBreaker.stateProvider`, `CircuitBreaker.state` | [Circuit Breaking](Circuit-Breaking) |
+| `CircuitBreaker.manualControl`, `CircuitBreaker.isolate`, `CircuitBreaker.close`, `CircuitBreaker.isIsolated`, `CircuitBreaker.lastHandled`, `CircuitBreaker.breakDurationGenerator` | [Circuit Breaking](Circuit-Breaking) |
+| `Timeout.strategy`, `Timeout.after`, `Timeout.generator`, `Fallback.strategy`, `Fallback.withValue`, `Fallback.onFallback` | [Timeout And Fallback](Timeout-And-Fallback) |
+| `RateLimiter.strategy`, `RateLimiter.using`, `RateLimiter.concurrency`, `RateLimiter.partitioned`, `Limiter.acquire`, `Limiter.attempt`, `Limiter.isGranted`, `Limiter.release`, `Limiter.chain`, `Limiter.replenish`, `Limiter.statistics` | [Rate Limiting](Rate-Limiting) |
+| `Hedging.strategy`, `Hedging.WAIT_FOR_OUTCOME`, `Hedging.actionGenerator`, `Hedging.delayGenerator`, `Hedging.onHedging` | [Hedging](Hedging) |
+| `Chaos.atRate`, `Chaos.always`, `Chaos.Fault.injecting`, `Chaos.Outcome.injecting`, `Chaos.Latency.injecting`, `Chaos.Behavior.injecting`, `Chaos.Weighted.choose`, `Clock.sleeps` | [Chaos Testing](Chaos-Testing) |
+| `Registry.create`, `Registry.tryAddBuilder`, `Registry.get`, `Registry.reload`, `Registry.keys`, `Registry.explain` | [Registry And Telemetry](Registry-And-Telemetry) |
+| `Registry.createWith`, `Registry.getOrAdd`, `Registry.tryGet`, `Meter.create`, `Meter.listener`, `Meter.count`, `Meter.series`, `Meter.durations`, `Log.listener`, `Randomizer.fixed`, `Randomizer.chance` | [Registry And Telemetry](Registry-And-Telemetry) |
+
+`Domain`, `Utils`, `Constants`, `Limiter.Engine`, and `Hedging.Attempts` are implementation layers:
+pure algorithms and shared machinery with no effects of their own. Strategies reach time, chance,
+and telemetry only through the `Strategy.Runtime` the pipeline lends them.
+
 ## Related
 
 - [Home](Home)

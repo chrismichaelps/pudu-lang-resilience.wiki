@@ -55,6 +55,76 @@ The `payments` builder answers retry plus timeout; `get` builds it once, the exe
 
 `Telemetry.Meter` counts executions and durations by event name; `Telemetry.Log` writes one line per event at or above its severity. `Pipeline.Options.severityOf` overrides the severity of any event. A manual clock and a fixed or seeded randomizer reach every strategy through the pipeline's options, so timing tests move with `Clock.advance` and `Clock.sleeps` lists every wait a strategy asked for.
 
+## Registry options and meter readings
+
+`Registry.createWith` takes full options: shared pipeline settings plus how keys become builder and
+instance names. `tryAddBuilder` answers `false` when the key already has one, `getOrAdd` registers
+first when it has none, and `tryGet` answers `None` instead of failing. `Meter.series` counts every
+event series — one execution reports starting, one attempt, and finishing — while `durations`
+keeps each finished execution's time. `Randomizer.fixed` replays one draw, so `chance` answers
+from it deterministically:
+
+```pudu
+module Ex16Observe
+
+import Std.Io as Io
+import PuduLangResilience.Context as Context
+import PuduLangResilience.Pipeline as Pipeline
+import PuduLangResilience.Randomizer as Randomizer
+import PuduLangResilience.Registry as Registry
+import PuduLangResilience as Resilience
+import PuduLangResilience.Retry as Retry
+import PuduLangResilience.Strategy as Strategy
+import PuduLangResilience.Telemetry.Meter as Meter
+
+export fn main() -> Int {
+  let meter = Meter.create()
+  let settings = Pipeline.Options{..Pipeline.defaults(),
+    name: Some("shop"), listeners: [Meter.listener(&meter)]}
+  let registry: Registry.Registry[Int, Str] =
+    Registry.createWith(Registry.Options{..Registry.defaults(), pipeline: settings})
+  let builder = fn(_context: Registry.BuilderContext) -> Array[Strategy.Strategy[Int, Str]] {
+    [Retry.strategy(Retry.Options{..Retry.defaults(), delay: 10})]
+  }
+  let added = Registry.tryAddBuilder(&registry, "shop", builder)
+  let duplicate = Registry.tryAddBuilder(&registry, "shop", builder)
+  let extra = Registry.getOrAdd(&registry, "extra", builder)
+  let missing = Registry.tryGet(&registry, "nope")
+  let pipeline = match Registry.get(&registry, "shop") {
+    case Ok(found) => found
+    case Err(problem) => panic(Registry.explain(&problem))
+  }
+  let outcome = Pipeline.execute(&pipeline, fn(_context: Context.Context) -> Resilience.Outcome[Int, Str] { Ok(7) })
+  let described = Pipeline.describe(&pipeline)
+  let lucky = Randomizer.chance(&Randomizer.fixed(0.0d), 0.5d)
+  let unlucky = Randomizer.chance(&Randomizer.fixed(1.0d), 0.5d)
+  let line = "added=" + show(added) + " duplicate=" + show(duplicate)
+    + " extra=" + show(match extra { case Ok(_) => true case Err(_) => false })
+    + " missing=" + show(missing == None)
+    + " named=" + show(described.name)
+    + " series=" + show(Meter.series(&meter).length())
+    + " durations=" + show(Meter.durations(&meter, "PipelineExecuted").length())
+    + " chance=" + show(lucky) + "/" + show(unlucky)
+    + " outcome=" + Resilience.summarize(&outcome)
+  match Io.writeLine(line) {
+    case Ok(_) => if added && !duplicate && missing == None && described.name == Some("shop")
+      && Meter.series(&meter).length() == 3 && Meter.durations(&meter, "PipelineExecuted").length() == 1
+      && lucky && !unlucky && outcome == Ok(7) { 0 } else { 2 }
+    case Err(_) => 1
+  }
+}
+```
+
+Output:
+
+```
+added=true duplicate=false extra=true missing=true named=Some("shop") series=3 durations=1 chance=true/false outcome=Ok(7)
+```
+
+The duplicate registration changes nothing, the missing key answers `None`, and the shared
+pipeline carries its name into every description. Three series count the one execution because
+the retry strategy reports its attempt alongside the pipeline's start and finish.
+
 ## Related
 
 - [Circuit Breaking](Circuit-Breaking)
