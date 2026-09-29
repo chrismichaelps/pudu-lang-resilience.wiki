@@ -182,7 +182,9 @@ fallback reports its missing action as a build problem.
 
 `Context` keys are typed: `textKey`, `intKey`, `boolKey`, or a custom `key` with its own encoding.
 `getOr` answers a fallback, `has` and `remove` track presence, and `fork` snapshots a context
-under a new token while `adopt` merges one context's properties into another. `cancel` fires a
+under a new token while `adopt` merges one context's properties into another. A custom `key`
+round-trips its own encoding — `true` writes `"yes"` and reads back — and a manual clock starts
+at zero. `cancel` fires a
 context's token and `stopped` reports it. `Strategy.custom` builds a layer from an `Execute`
 function, which the pipeline runs with its own clock, randomizer, and telemetry — or with
 `Strategy.standalone` when a layer runs on its own:
@@ -212,6 +214,8 @@ export fn main() -> Int {
       callback(context)
     })
   let manual = Clock.manual(0)
+  let freshClock = Clock.ofManual(&manual)
+  let started = Clock.now(&freshClock)
   let pipeline = match Pipeline.buildWith(
       &Pipeline.Options{..Pipeline.defaults(), clock: Clock.ofManual(&manual),
         listeners: [fn(event: Telemetry.Event) -> () {
@@ -223,9 +227,14 @@ export fn main() -> Int {
   }
   let tenant = Context.intKey("tenant")
   let flag = Context.boolKey("flag")
+  let loud = Context.key("loud", fn(loud: Bool) -> Str { if loud { "yes" } else { "no" } },
+    fn(text: Str) -> Option[Bool] {
+      if text == "yes" { Some(true) } else if text == "no" { Some(false) } else { None }
+    })
   let context = Context.keyed("order-9")
   Context.set(&context, &tenant, 7)
   Context.set(&context, &flag, true)
+  Context.set(&context, &loud, true)
   let outcome = Pipeline.runWith(&pipeline, context, fn(_context: Context.Context) -> Result[Int, Str] { Ok(1) })
   let direct = (layer.execute)(Strategy.standalone(), Context.create(),
     fn(_context: Context.Context) -> Resilience.Outcome[Int, Str] { Ok(2) })
@@ -252,9 +261,11 @@ export fn main() -> Int {
     + " stopped=" + show(calm) + "/" + show(Context.stopped(&cancellable))
     + " outcome=" + Resilience.summarize(&outcome) + " direct=" + Resilience.summarize(&direct)
     + " sleeps=" + show(Clock.sleeps(&manual)) + " reported=" + reported
+    + " codec=" + show(Context.get(&context, &loud)) + " now=" + show(started)
   match Io.writeLine(line) {
     case Ok(_) => if counted == 2 && outcome == Ok(1) && direct == Ok(2) && !calm
-      && Clock.sleeps(&manual) == [25] && reported == "CountedCall/counting" { 0 } else { 2 }
+      && Clock.sleeps(&manual) == [25] && reported == "CountedCall/counting"
+      && Context.get(&context, &loud) == Some(true) && started == 0 { 0 } else { 2 }
     case Err(_) => 1
   }
 }
@@ -263,7 +274,7 @@ export fn main() -> Int {
 Output:
 
 ```
-counted=2 tenant=7 flagGone=true forked=7 adopted=7 stopped=false/true outcome=Ok(1) direct=Ok(2) sleeps=[25] reported=CountedCall/counting
+counted=2 tenant=7 flagGone=true forked=7 adopted=7 stopped=false/true outcome=Ok(1) direct=Ok(2) sleeps=[25] reported=CountedCall/counting codec=Some(true) now=0
 ```
 
 The counting layer runs once through the pipeline and once standalone. The tenant survives the

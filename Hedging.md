@@ -66,6 +66,7 @@ import PuduLangResilience.Strategy as Strategy
 
 export fn main() -> Int {
   let heard = Sync.counter(0)
+  let started: Sync.Cell[Int] = Sync.cell(0)
   let raced = match Pipeline.build([Hedging.strategy(Hedging.Options{..Hedging.defaults(),
       maxHedgedAttempts: 1,
       delayGenerator: Some(fn(_args: Hedging.DelayArguments) -> Int { 10 }),
@@ -76,8 +77,9 @@ export fn main() -> Int {
           None
         }
       }),
-      onHedging: Some(fn(_hedged: Hedging.Hedged) -> () {
+      onHedging: Some(fn(hedged: Hedging.Hedged) -> () {
         let _n = Sync.increment(&heard, 1)
+        let _kept = Sync.set(&started, hedged.attempt)
       })})]) {
     case Ok(found) => found
     case Err(invalid) => panic(Pipeline.explain(&invalid))
@@ -87,6 +89,7 @@ export fn main() -> Int {
       Ok("primary")
     })
   let heardHedges = match Sync.increment(&heard, 0) { case Ok(n) => n case Err(_) => 0 }
+  let firstHedge = match Sync.get(&started) { case Ok(n) => n case Err(_) => 0 }
   let tries = Sync.counter(0)
   let patient = match Pipeline.build([Hedging.strategy(Hedging.Options{..Hedging.defaults(),
       maxHedgedAttempts: 1, delay: Hedging.WAIT_FOR_OUTCOME})]) {
@@ -99,9 +102,10 @@ export fn main() -> Int {
     })
   let made = match Sync.increment(&tries, 0) { case Ok(n) => n case Err(_) => 0 }
   let line = "winner=" + Resilience.summarize(&winner) + " heard=" + show(heardHedges)
+    + " hedgeAt=" + show(firstHedge)
     + " waited=" + Resilience.summarize(&waited) + " tries=" + show(made)
   match Io.writeLine(line) {
-    case Ok(_) => if winner == Ok("hedged") && heardHedges == 1
+    case Ok(_) => if winner == Ok("hedged") && heardHedges == 1 && firstHedge == 1
       && waited == Ok("second") && made == 2 { 0 } else { 2 }
     case Err(_) => 1
   }
@@ -111,11 +115,11 @@ export fn main() -> Int {
 Output:
 
 ```
-winner=Ok("hedged") heard=1 waited=Ok("second") tries=2
+winner=Ok("hedged") heard=1 hedgeAt=1 waited=Ok("second") tries=2
 ```
 
 The generated second attempt answers while the slow primary is still waiting, and the hook hears
-exactly one hedge. With `WAIT_FOR_OUTCOME`, the first attempt's handled failure starts the second
+exactly one hedge — attempt number one, the first after the primary. With `WAIT_FOR_OUTCOME`, the first attempt's handled failure starts the second
 attempt, which succeeds: two tries, one winner.
 
 ## Related
