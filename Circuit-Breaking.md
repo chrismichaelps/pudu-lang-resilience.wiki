@@ -112,7 +112,7 @@ export fn main() -> Int {
 Output:
 
 ```
-isolated=The circuit is isolated and admits no execution./true state=Some(Open) shared=Some("The operation failed: \"down\"")
+isolated=The circuit is isolated and admits no execution./true state=Some(Open) last=Some("The operation failed: \"down\"")
 ```
 
 Isolation rejects without running the callback. After release, two failures at a ratio of 1.0 open
