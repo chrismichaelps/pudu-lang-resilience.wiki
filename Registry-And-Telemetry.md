@@ -105,6 +105,11 @@ export fn main() -> Int {
   }
   let outcome = Pipeline.execute(&pipeline, fn(_context: Context.Context) -> Resilience.Outcome[Int, Str] { Ok(7) })
   let described = Pipeline.describe(&pipeline)
+  let catalogued = Registry.keys(&registry)
+  let lost = match Registry.get(&registry, "nope") {
+    case Ok(_) => "?"
+    case Err(problem) => Registry.explain(&problem)
+  }
   let extraPipeline = match extra {
     case Ok(found) => found
     case Err(problem) => panic(Registry.explain(&problem))
@@ -147,6 +152,7 @@ export fn main() -> Int {
     + "/" + show(Telemetry.rank(&Telemetry.Error) == 4)
     + "/" + show(Telemetry.sourceName(&source) == "shop")
     + " logged=" + show(logged.contains("PipelineExecuted"))
+    + " catalogued=" + show(catalogued.length()) + " lost=" + lost
   match Io.writeLine(line) {
     case Ok(_) => if added && !duplicate && missing == None && described.name == Some("shop")
       && Meter.series(&meter).length() == 3 && Meter.durations(&meter, "PipelineExecuted").length() == 1
@@ -155,7 +161,8 @@ export fn main() -> Int {
       && taggedOnce && drawn == Randomizer.SCALE / 2 && scaled > 0.49 && scaled < 0.51
       && Telemetry.severityName(&Telemetry.Warning) == "Warning"
       && Telemetry.rank(&Telemetry.Error) == 4 && Telemetry.sourceName(&source) == "shop"
-      && logged.contains("PipelineExecuted") { 0 } else { 2 }
+      && logged.contains("PipelineExecuted") && catalogued.length() == 2
+      && lost == "No pipeline builder is registered for 'nope'." { 0 } else { 2 }
     case Err(_) => 1
   }
 }
