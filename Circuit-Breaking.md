@@ -53,6 +53,71 @@ Two failures at a ratio of 1.0 open the circuit, so the third call is rejected w
 
 `breakDurationGenerator` chooses the break from the measured failure rate, `manualControl` isolates and closes the circuit by hand with `isolate` and `close`, and `onOpened`, `onClosed`, and `onHalfOpened` hear about each transition.
 
+## Manual control and transition hooks
+
+`CircuitBreaker.manualControl` isolates a circuit by hand: `isolate` admits nothing until `close`
+releases it, and `isIsolated` reports the switch. `breakDurationGenerator` chooses each break from
+the measured failure rate, and `onOpened`, `onClosed`, and `onHalfOpened` hear about every
+transition. `state` reads the circuit through its provider and `lastHandled` names the outcome
+that opened it:
+
+```pudu
+module Ex12Breaker
+
+import Std.Io as Io
+import Std.Sync as Sync
+import PuduLangResilience.CircuitBreaker as CircuitBreaker
+import PuduLangResilience.Clock as Clock
+import PuduLangResilience.Context as Context
+import PuduLangResilience.Pipeline as Pipeline
+import PuduLangResilience as Resilience
+
+export fn main() -> Int {
+  let clock = Clock.manual(0)
+  let control = CircuitBreaker.manualControl()
+  let provider = CircuitBreaker.stateProvider()
+  let events = Sync.counter(0)
+  let note = fn(_info: CircuitBreaker.Opening[Int, Str]) -> () {
+    let _n = Sync.increment(&events, 1)
+  }
+  let options = CircuitBreaker.Options{..CircuitBreaker.defaults(),
+    failureRatio: 0.5d, minimumThroughput: 2, samplingDuration: 10000, breakDuration: 1000,
+    breakDurationGenerator: Some(fn(_given: CircuitBreaker.BreakArguments) -> Int { 1000 }),
+    manualControl: Some(control), stateProvider: Some(provider),
+    onOpened: Some(note), onClosed: None, onHalfOpened: None}
+  let settings = Pipeline.Options{..Pipeline.defaults(), clock: Clock.ofManual(&clock)}
+  let pipeline = match Pipeline.buildWith(&settings, [CircuitBreaker.strategy(options)]) {
+    case Ok(found) => found
+    case Err(invalid) => panic(Pipeline.explain(&invalid))
+  }
+  CircuitBreaker.isolate(&control)
+  let held = Pipeline.execute(&pipeline, fn(_context: Context.Context) -> Resilience.Outcome[Int, Str] { Ok(1) })
+  let manually = CircuitBreaker.isIsolated(&control)
+  CircuitBreaker.close(&control)
+  let failing = fn(_context: Context.Context) -> Resilience.Outcome[Int, Str] { Resilience.raise("down") }
+  let _first = Pipeline.execute(&pipeline, failing)
+  let _second = Pipeline.execute(&pipeline, failing)
+  let opened = CircuitBreaker.state(&provider)
+  let last = CircuitBreaker.lastHandled(&provider)
+  let line = "isolated=" + Resilience.summarize(&held) + "/" + show(manually)
+    + " state=" + show(opened) + " last=" + show(last)
+  match Io.writeLine(line) {
+    case Ok(_) => if held == Err(Resilience.IsolatedCircuit) && manually
+      && opened == Some(CircuitBreaker.Open) { 0 } else { 2 }
+    case Err(_) => 1
+  }
+}
+```
+
+Output:
+
+```
+isolated=The circuit is isolated and admits no execution./true state=Some(Open) shared=Some("The operation failed: \"down\"")
+```
+
+Isolation rejects without running the callback. After release, two failures at a ratio of 1.0 open
+the circuit for the generated 1000 ms, and the provider names the handled outcome.
+
 ## Related
 
 - [Retry](Retry)
