@@ -129,14 +129,21 @@ export fn main() -> Int {
     case Err(invalid) => panic(Pipeline.explain(&invalid))
   }
   let weighted = Pipeline.execute(&picky, quiet)
+  let probeRandomizer = Randomizer.fixed(0.0d)
+  let probeContext = Context.create()
+  let alwaysIn = Chaos.shouldInject(&Chaos.always(), &probeContext, &probeRandomizer)
+  let off = Chaos.Injection{..Chaos.always(), enabled: false}
+  let switchedOff = Chaos.shouldInject(&off, &probeContext, &probeRandomizer)
   let line = "outcome=" + Resilience.summarize(&outcome) + " unrun=" + show(unrun)
     + " slowed=" + Resilience.summarize(&slowed) + " sleeps=" + show(Clock.sleeps(&clock))
     + " behavior=" + Resilience.summarize(&behavior) + " heard=" + show(noticed)
     + " weighted=" + Resilience.summarize(&weighted)
+    + " injects=" + show(alwaysIn) + "/" + show(switchedOff)
   match Io.writeLine(line) {
     case Ok(_) => if outcome == Ok("staged") && unrun == 0 && slowed == Ok("real")
       && Clock.sleeps(&clock) == [50] && behavior == Ok("real")
-      && noticed == 1 && weighted == Err(Resilience.Raised("light")) { 0 } else { 2 }
+      && noticed == 1 && weighted == Err(Resilience.Raised("light"))
+      && alwaysIn && !switchedOff { 0 } else { 2 }
     case Err(_) => 1
   }
 }
@@ -145,13 +152,14 @@ export fn main() -> Int {
 Output:
 
 ```
-outcome=Ok("staged") unrun=0 slowed=Ok("real") sleeps=[50] behavior=Ok("real") heard=1 weighted=The operation failed: "light"
+outcome=Ok("staged") unrun=0 slowed=Ok("real") sleeps=[50] behavior=Ok("real") heard=1 weighted=The operation failed: "light" injects=true/false
 ```
 
 The staged outcome answers without running the callback once. The latency waits 50 ms on the
 manual clock, which records the sleep, then the callback answers. The behavior succeeds, so its
 hook fires and the callback answers; had it failed, the `?` would propagate the failure before
-the hook. The fixed randomizer draws the first weighted fault every time.
+the hook. The fixed randomizer draws the first weighted fault every time. `Chaos.shouldInject` answers the
+same question strategies ask: an `always` injection injects, a switched-off one never does.
 
 ## Related
 

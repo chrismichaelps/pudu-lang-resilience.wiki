@@ -174,6 +174,14 @@ export fn main() -> Int {
   let vipCall = Pipeline.executeWith(&shared, vip, request)
   let plainCall = Pipeline.execute(&shared, request)
   let invalid = Concurrency.validate(&Concurrency.Options{..Concurrency.defaults(), permitLimit: 0})
+  let bare = Limiter.refused(Limiter.Denied(None))
+  let handedBack = Sync.counter(0)
+  let gifted = Limiter.granted(fn() -> () {
+    let _n = Sync.increment(&handedBack, 1)
+  })
+  Limiter.release(&gifted)
+  Limiter.release(&gifted)
+  let returned = match Sync.increment(&handedBack, 0) { case Ok(n) => n case Err(_) => 0 }
   let line = "grants=" + show(Limiter.isGranted(&first)) + "/" + show(Limiter.isGranted(&second))
     + "/" + show(Limiter.isGranted(&third)) + "/" + show(Limiter.isGranted(&chainedLease))
     + " sliding=" + show(Limiter.isGranted(&slideOne)) + "/" + show(Limiter.isGranted(&slideTwo))
@@ -185,13 +193,16 @@ export fn main() -> Int {
     + " partitions=" + show(vipCall == Ok(1)) + "/" + show(plainCall == Ok(1))
     + "/" + show(Partitioned.statistics(&partitions, "vip") != None)
     + " invalidOpts=" + show(invalid.length())
+    + " refused=" + show(Limiter.isGranted(&bare)) + " gifted=" + show(Limiter.isGranted(&gifted))
+    + " once=" + show(returned)
   match Io.writeLine(line) {
     case Ok(_) => if Limiter.isGranted(&first) && Limiter.isGranted(&second)
       && !Limiter.isGranted(&third) && !Limiter.isGranted(&chainedLease)
       && Limiter.isGranted(&slideOne) && Limiter.isGranted(&slideTwo) && !Limiter.isGranted(&slideThree)
       && refilled && Limiter.isGranted(&again) && counts.succeeded == 2 && counts.failed == 1
       && isRejection(&denied) && heard == 1 && admitted == Ok(1) && roomyCall == Ok(1)
-      && vipCall == Ok(1) && plainCall == Ok(1) && invalid.length() == 1 { 0 } else { 2 }
+      && vipCall == Ok(1) && plainCall == Ok(1) && invalid.length() == 1
+      && !Limiter.isGranted(&bare) && Limiter.isGranted(&gifted) && returned == 1 { 0 } else { 2 }
     case Err(_) => 1
   }
 }
@@ -200,14 +211,16 @@ export fn main() -> Int {
 Output:
 
 ```
-grants=true/true/false/false sliding=true/true/false refill=true/true counts=2/1 denied=true heard=1 admitted=Ok(1) roomy=Ok(1) partitions=true/true/true invalidOpts=1
+grants=true/true/false/false sliding=true/true/false refill=true/true counts=2/1 denied=true heard=1 admitted=Ok(1) roomy=Ok(1) partitions=true/true/true invalidOpts=1 refused=false gifted=true once=1
 ```
 
 Two permits admit twice and refuse the third, including through the chain. The hand-filled bucket
 refills on request and reports two successes against one failure. Holding the shared bucket's only
 permit rejects the pipeline's execution and fires `onRejected`; advancing the clock refills it.
 Each tenant gets its own limiter with its own counts. Every limiter constructor validates too:
-zero permits is one problem, reported before anything runs.
+zero permits is one problem, reported before anything runs. `Limiter.refused` builds a lease that
+holds nothing while `Limiter.granted` builds one that runs its handoff exactly once, however often
+it is released.
 
 Two details matter here. Releasing a token-bucket lease does not mint a token: permits return on
 a time schedule, so the refill above comes from the advanced clock, not the release. And a
